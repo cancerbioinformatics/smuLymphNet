@@ -25,17 +25,25 @@ The trained pytorch models for germinal centre and sinus segmentation at 10x mag
 
 Performs segmentation on WSIs at 10x magnification using trained multiscale U-Net germinal centre and sinus models. WSIs should be placed in a single directory. WSI formats accepted are .svs, .tif, .ndpi, .vms, .vmu, .scn, .mrxs, .tiff.
 
+Alternatively, PNG files at 10x magnification can be used as input by enabling PNG mode.
+
 Base magnification level of WSIs should be set. Ideally needs a single GPU for inference. Can perform segmentation of each model individually by not setting the path to either one or perfom combined segmentation by setting both paths.
 
-Example usage
+Example usage (WSI files):
 
 ```python
 python ./src/inference.py -wp /folder/with/wsi -sp /output_folder/ -gm /models/gc_multi.pth -sm /models/sinus_multi.pth
 ```
 
+Example usage (PNG files at 10x magnification):
+
+```python
+python ./src/inference.py -wp /folder/with/png_images -sp /output_folder/ -gm /models/gc_multi.pth -sm /models/sinus_multi.pth --png_mode
+```
+
 Arguments as follows.
 
-* `wp`: `str`, the path to the folder WSIs (or of a single WSI).
+* `wp`: `str`, the path to the folder WSIs (or of a single WSI), or PNG files if using PNG mode.
 * `sp` :`str`, path to folder to save down segmentation masks.
 * `gm`: `str` path of trained pytorch germinal multiscale model
 * `sm`: `str` path of trained pytorch sinus multiscale model
@@ -45,6 +53,7 @@ Arguments as follows.
 * `td`: `int` tile dimensions for each tile extracted from WSI for prediction: Default=1600.
 * `ss`: `int` stride for stepping across WSI: Default=600.
 * `ds`: `int` downsample factor for reducing WSI dimensions. Default=10.
+* `--png_mode`: `flag` Enable PNG input mode. When enabled, input files should be PNG images at 10x magnification.
 
 To reduce patching effect at edges of each tile default arguments, stride and tile size can be experimented with for best results. Thresholds for determing class of each pixel can be varied to determine best segmentation results. Produces WSI segmentation mask and thumbnail of slides in output directory. 
 

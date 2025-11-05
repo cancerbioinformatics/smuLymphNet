@@ -25,6 +25,58 @@ from stitching import stitch, Canvas
 from utilities import TissueDetect, ln_post_processing
 
 
+class PNGSlideAdapter:
+    """
+    Adapter class to make PNG images work with openslide-like interface.
+    Assumes PNG is at 10x magnification.
+    """
+    def __init__(self, image_path):
+        self.image = Image.open(image_path).convert('RGB')
+        self.width, self.height = self.image.size
+        # Assume 10x magnification
+        self.base_magnification = 10
+        # For PNG at 10x, we only have one level (no downsampling)
+        self.level_downsamples = [1]
+        self.level_dimensions = [(self.width, self.height)]
+        self.properties = {
+            openslide.PROPERTY_NAME_OBJECTIVE_POWER: '10',
+            openslide.PROPERTY_NAME_MPP_X: '1.0',  # Placeholder values
+            openslide.PROPERTY_NAME_MPP_Y: '1.0'
+        }
+        self._image_array = np.array(self.image)
+        
+    @property
+    def dimensions(self):
+        return (self.width, self.height)
+    
+    def read_region(self, location, level, size):
+        """
+        Read a region from the PNG image.
+        location: (y, x) tuple to match openslide convention (row, col)
+        size: (width, height) tuple
+        """
+        y, x = location  # Note: openslide uses (y, x) order
+        w, h = size
+        
+        # Ensure we don't go out of bounds
+        x = max(0, min(x, self.width - 1))
+        y = max(0, min(y, self.height - 1))
+        w = min(w, self.width - x)
+        h = min(h, self.height - y)
+        
+        # Extract region from numpy array and convert to PIL Image
+        # NumPy arrays use [row, col] indexing, so [y:y+h, x:x+w]
+        region = self._image_array[y:y+h, x:x+w]
+        return Image.fromarray(region)
+    
+    def get_thumbnail(self, size):
+        """
+        Get a thumbnail of the image.
+        size: (width, height) tuple
+        """
+        return self.image.resize(size, Image.LANCZOS)
+
+
 def patching(dims, step, tile_dim):
     y_dim,x_dim=dims
     for y in range(0, y_dim, step):
@@ -66,23 +118,35 @@ def predict(model, tile, thold, args, feature="gc"):
     return pred, probs
 
 
-def get_segmentation(slide,model_gc,model_sinus,args):
+def get_segmentation(slide,model_gc,model_sinus,args, is_png=False):
 
-    ds = int(int(args.base_mag) / 10)
-    ds_factors = [int(d) for d in slide.level_downsamples]
-    level = ds_factors.index(ds)
-    print(f'Downsample: {ds} \nLevel: {level}')
+    if is_png:
+        # For PNG at 10x, we work directly with the image dimensions
+        ds = 1  # No downsampling needed for PNG at 10x
+        level = 0
+        print(f'PNG mode: Working at 10x magnification')
+    else:
+        ds = int(int(args.base_mag) / 10)
+        ds_factors = [int(d) for d in slide.level_downsamples]
+        level = ds_factors.index(ds)
+        print(f'Downsample: {ds} \nLevel: {level}')
 
     margin=int((args.tile_dim-args.stride)/2)
     wsi_dims=slide.level_dimensions[level] 
 
-    if 32 in ds_factors:
-        canvas_level = ds_factors.index(32)
+    if is_png:
+        # For PNG, use the full resolution for canvas (no downsampling)
+        canvas_level = 0
+        canvas_dims = slide.level_dimensions[0]
+        args.downsample = 1
     else:
-        canvas_level = ds_factors.index(ds_factors[-1])
+        if 32 in ds_factors:
+            canvas_level = ds_factors.index(32)
+        else:
+            canvas_level = ds_factors.index(ds_factors[-1])
 
-    canvas_dims = slide.level_dimensions[canvas_level]
-    args.downsample = int(wsi_dims[0] / canvas_dims[0])
+        canvas_dims = slide.level_dimensions[canvas_level]
+        args.downsample = int(wsi_dims[0] / canvas_dims[0])
 
     c=Canvas(canvas_dims[1], canvas_dims[0])
     if args.prob_maps:
@@ -91,12 +155,17 @@ def get_segmentation(slide,model_gc,model_sinus,args):
     print('Segmenting...')
     for x, y in patching(wsi_dims, args.stride, args.tile_dim):
         try:
-            tile = slide.read_region((
-                y*ds,x*ds),
-                level,
-                (args.tile_dim,args.tile_dim)
-            )
-        except openslide.lowlevel.OpenSlideError as e:
+            if is_png:
+                # For PNG, coordinates are already at the correct level
+                # Match the coordinate order from WSI code (y, x)
+                tile = slide.read_region((y, x), level, (args.tile_dim, args.tile_dim))
+            else:
+                tile = slide.read_region((
+                    y*ds,x*ds),
+                    level,
+                    (args.tile_dim,args.tile_dim)
+                )
+        except (openslide.lowlevel.OpenSlideError, Exception) as e:
             print(e)
             return None
             
@@ -233,6 +302,11 @@ if __name__=="__main__":
         default=True,
         help='output of individual feature probability maps'
     )
+    ap.add_argument(
+        '--png_mode',
+        action='store_true',
+        help='Enable PNG input mode (assumes PNG files are at 10x magnification)'
+    )
     args=ap.parse_args()
     print('Initiating.....',flush=True)
 
@@ -256,22 +330,37 @@ if __name__=="__main__":
     else:
         model_sinus=None
 
-    image_paths=glob.glob(os.path.join(args.wsi_path,'*'))
+    # Filter image paths based on mode
+    if args.png_mode:
+        image_paths = [f for f in glob.glob(os.path.join(args.wsi_path,'*')) 
+                      if f.lower().endswith('.png')]
+    else:
+        image_paths = glob.glob(os.path.join(args.wsi_path,'*'))
+    
     print('num images:{}'.format(len(image_paths)),flush=True)
     durations = []
     errors = []
     for i in range(len(image_paths)):
         image_path=image_paths[i]
         image_name=os.path.basename(image_path)
-        slide=openslide.OpenSlide(image_path)
-        print(f'Slide:{image_name}',flush=True)
-        print(f'Dims: {slide.dimensions}')   
-        args.base_mag = slide.properties[
-            openslide.PROPERTY_NAME_OBJECTIVE_POWER]
-        print(f'Base mag: {args.base_mag}')
+        
+        if args.png_mode:
+            slide = PNGSlideAdapter(image_path)
+            print(f'PNG Image:{image_name}',flush=True)
+            print(f'Dims: {slide.dimensions}')
+            args.base_mag = 10  # PNG assumed to be at 10x
+            print(f'Base mag: {args.base_mag} (PNG mode)')
+        else:
+            slide=openslide.OpenSlide(image_path)
+            print(f'Slide:{image_name}',flush=True)
+            print(f'Dims: {slide.dimensions}')   
+            args.base_mag = slide.properties[
+                openslide.PROPERTY_NAME_OBJECTIVE_POWER]
+            print(f'Base mag: {args.base_mag}')
+        
         start = time.time()
         pred_mask, gc_probs, sinus_probs = get_segmentation(
-            slide,model_gc,model_sinus,args
+            slide,model_gc,model_sinus,args, is_png=args.png_mode
         )
 
         if pred_mask is None:

@@ -13,6 +13,7 @@ import matplotlib.patches as patches
 from skimage.color import rgb2gray
 from skimage.filters import threshold_otsu
 from skimage.morphology import square, closing, opening
+import openslide
 
 
 def within_contour(pt, contours, label=1):
@@ -57,7 +58,27 @@ class TissueDetect():
             ]
 
     def __init__(self, slide):
-        self.slide=openslide.OpenSlide(slide) if isinstance(slide, str) else slide
+        # Check if it's already a slide object (openslide or PNG adapter)
+        if isinstance(slide, str):
+            # Try to determine if it's a PNG file
+            if slide.lower().endswith('.png'):
+                # Import PNG adapter from inference module
+                try:
+                    from inference import PNGSlideAdapter
+                    self.slide = PNGSlideAdapter(slide)
+                    self.is_png = True
+                except ImportError:
+                    # Fallback: treat as regular openslide file
+                    self.slide = openslide.OpenSlide(slide)
+                    self.is_png = False
+            else:
+                self.slide = openslide.OpenSlide(slide)
+                self.is_png = False
+        else:
+            # It's already an openslide object or PNG adapter
+            self.slide = slide
+            # Check if it's a PNG adapter by checking for the attribute
+            self.is_png = hasattr(slide, 'base_magnification')
         self.tissue_mask=None 
         self.contour_mask=None
         self._border=None
@@ -66,11 +87,25 @@ class TissueDetect():
     @property
     def tissue_thumbnail(self):
 
-        ds = [int(d) for d in self.slide.level_downsamples]
-        level = ds.index(32) if 32 in ds else ds.index(int(ds[-1]))
-        contours=self._generate_tissue_contour()
-        image=self.slide.get_thumbnail(self.slide.level_dimensions[level])
-        image=np.array(image.convert('RGB'))
+        if self.is_png:
+            # For PNG, use full resolution but create a reasonable thumbnail size
+            # Use a max dimension of 2000 pixels for thumbnail
+            max_dim = 2000
+            w, h = self.slide.dimensions
+            if w > h:
+                thumb_size = (max_dim, int(h * max_dim / w))
+            else:
+                thumb_size = (int(w * max_dim / h), max_dim)
+            contours=self._generate_tissue_contour()
+            image=self.slide.get_thumbnail(thumb_size)
+            image=np.array(image.convert('RGB'))
+        else:
+            ds = [int(d) for d in self.slide.level_downsamples]
+            level = ds.index(32) if 32 in ds else ds.index(int(ds[-1]))
+            contours=self._generate_tissue_contour()
+            image=self.slide.get_thumbnail(self.slide.level_dimensions[level])
+            image=np.array(image.convert('RGB'))
+        
         cv2.drawContours(image, contours, -1, (0, 255, 0), 5)
         #x,y,w,h=cv2.boundingRect(np.concatenate(contours))
         #cv2.rectangle(image,(x,y),(x+w,y+h),(255,0,0),5)
@@ -115,10 +150,22 @@ class TissueDetect():
 
     def _generate_tissue_contour(self):
         
-        ds = [int(d) for d in self.slide.level_downsamples]
-        level = ds.index(32) if 32 in ds else ds.index(int(ds[-1]))
-        slide=self.slide.get_thumbnail(self.slide.level_dimensions[level])
-        slide=np.array(slide.convert('RGB'))
+        if self.is_png:
+            # For PNG, create a reasonable thumbnail size for contour detection
+            # Use a max dimension of 2000 pixels
+            max_dim = 2000
+            w, h = self.slide.dimensions
+            if w > h:
+                thumb_size = (max_dim, int(h * max_dim / w))
+            else:
+                thumb_size = (int(w * max_dim / h), max_dim)
+            slide=self.slide.get_thumbnail(thumb_size)
+            slide=np.array(slide.convert('RGB'))
+        else:
+            ds = [int(d) for d in self.slide.level_downsamples]
+            level = ds.index(32) if 32 in ds else ds.index(int(ds[-1]))
+            slide=self.slide.get_thumbnail(self.slide.level_dimensions[level])
+            slide=np.array(slide.convert('RGB'))
         img_hsv=cv2.cvtColor(slide,cv2.COLOR_RGB2HSV)
         lower_red=np.array([120,0,0])
         upper_red=np.array([180,255,255])
