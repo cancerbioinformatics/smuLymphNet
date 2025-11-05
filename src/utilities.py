@@ -58,27 +58,44 @@ class TissueDetect():
             ]
 
     def __init__(self, slide):
-        # Check if it's already a slide object (openslide or PNG adapter)
+        # Check if it's already a slide object (openslide or adapter)
         if isinstance(slide, str):
-            # Try to determine if it's a PNG file
-            if slide.lower().endswith('.png'):
-                # Import PNG adapter from inference module
-                try:
-                    from inference import PNGSlideAdapter
-                    self.slide = PNGSlideAdapter(slide)
-                    self.is_png = True
-                except ImportError:
-                    # Fallback: treat as regular openslide file
+            # Try to determine file type and use appropriate adapter
+            try:
+                from inference import open_slide, PNGSlideAdapter, OMETIFFSlideAdapter, OMEZarrSlideAdapter
+                self.slide = open_slide(slide, png_mode=False)
+                # Check adapter type
+                self.is_png = isinstance(self.slide, PNGSlideAdapter)
+                self.is_ome = isinstance(self.slide, (OMETIFFSlideAdapter, OMEZarrSlideAdapter))
+            except ImportError:
+                # Fallback: try PNG adapter only
+                if slide.lower().endswith('.png'):
+                    try:
+                        from inference import PNGSlideAdapter
+                        self.slide = PNGSlideAdapter(slide)
+                        self.is_png = True
+                        self.is_ome = False
+                    except ImportError:
+                        self.slide = openslide.OpenSlide(slide)
+                        self.is_png = False
+                        self.is_ome = False
+                else:
                     self.slide = openslide.OpenSlide(slide)
                     self.is_png = False
-            else:
-                self.slide = openslide.OpenSlide(slide)
-                self.is_png = False
+                    self.is_ome = False
         else:
-            # It's already an openslide object or PNG adapter
+            # It's already an openslide object or adapter
             self.slide = slide
-            # Check if it's a PNG adapter by checking for the attribute
-            self.is_png = hasattr(slide, 'base_magnification')
+            # Check adapter type by checking for attributes or isinstance
+            try:
+                from inference import PNGSlideAdapter, OMETIFFSlideAdapter, OMEZarrSlideAdapter
+                self.is_png = isinstance(slide, PNGSlideAdapter)
+                self.is_ome = isinstance(slide, (OMETIFFSlideAdapter, OMEZarrSlideAdapter))
+            except ImportError:
+                # Fallback: check by attribute
+                self.is_png = hasattr(slide, 'base_magnification') and not hasattr(slide, 'properties')
+                self.is_ome = hasattr(slide, 'base_magnification') and hasattr(slide, 'properties')
+        
         self.tissue_mask=None 
         self.contour_mask=None
         self._border=None
@@ -87,7 +104,7 @@ class TissueDetect():
     @property
     def tissue_thumbnail(self):
 
-        if self.is_png:
+        if self.is_png or self.is_ome:
             # For PNG, use full resolution but create a reasonable thumbnail size
             # Use a max dimension of 2000 pixels for thumbnail
             max_dim = 2000
@@ -150,7 +167,7 @@ class TissueDetect():
 
     def _generate_tissue_contour(self):
         
-        if self.is_png:
+        if self.is_png or self.is_ome:
             # For PNG, create a reasonable thumbnail size for contour detection
             # Use a max dimension of 2000 pixels
             max_dim = 2000

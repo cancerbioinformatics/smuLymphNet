@@ -23,3 +23,5 @@ torch==1.13.1
 torchvision==0.14.1
 typing-extensions==4.5.0
 urllib3==1.26.15
+tifffile>=2020.10.1
+zarr>=2.10.0

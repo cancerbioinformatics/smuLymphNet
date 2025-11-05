@@ -7,6 +7,8 @@ This repository contains trained deep learning models to detect and quantify imm
 In order to use the scripts present in this repository, make sure that you are working in a python environment that satisfies the requirements of
 `requirement.txt`.
 
+**Note for OME format support:** OME-TIFF and OME-Zarr support requires additional libraries (`tifffile` and `zarr`) which are included in `requirements.txt`. These are automatically installed when installing requirements.
+
 ## Pipeline summary 
 
 1. Trained germinal centre and sinus segmentation PyTorch models
@@ -23,9 +25,15 @@ The trained pytorch models for germinal centre and sinus segmentation at 10x mag
 
 ## 2. Inference
 
-Performs segmentation on WSIs at 10x magnification using trained multiscale U-Net germinal centre and sinus models. WSIs should be placed in a single directory. WSI formats accepted are .svs, .tif, .ndpi, .vms, .vmu, .scn, .mrxs, .tiff.
+Performs segmentation on WSIs at 10x magnification using trained multiscale U-Net germinal centre and sinus models. WSIs should be placed in a single directory. 
 
-Alternatively, PNG files at 10x magnification can be used as input by enabling PNG mode.
+**Supported input formats:**
+- **WSI formats** (via openslide): .svs, .tif, .ndpi, .vms, .vmu, .scn, .mrxs, .tiff
+- **PNG files** at 10x magnification (use `--png_mode` flag)
+- **OME-TIFF files** (.ome.tiff, .ome.tif, .ometiff) - automatically detected
+- **OME-Zarr files** (.ome.zarr, .zarr directories) - automatically detected
+
+Note: OME-TIFF and OME-Zarr formats are automatically detected and do not require openslide. PNG files require the `--png_mode` flag.
 
 Base magnification level of WSIs should be set. Ideally needs a single GPU for inference. Can perform segmentation of each model individually by not setting the path to either one or perfom combined segmentation by setting both paths.
 
@@ -41,9 +49,15 @@ Example usage (PNG files at 10x magnification):
 python ./src/inference.py -wp /folder/with/png_images -sp /output_folder/ -gm /models/gc_multi.pth -sm /models/sinus_multi.pth --png_mode
 ```
 
+Example usage (OME-TIFF or OME-Zarr files - automatically detected):
+
+```python
+python ./src/inference.py -wp /folder/with/ome_files -sp /output_folder/ -gm /models/gc_multi.pth -sm /models/sinus_multi.pth
+```
+
 Arguments as follows.
 
-* `wp`: `str`, the path to the folder WSIs (or of a single WSI), or PNG files if using PNG mode.
+* `wp`: `str`, the path to the folder containing WSIs, PNG files (with `--png_mode`), or OME-TIFF/OME-Zarr files (auto-detected).
 * `sp` :`str`, path to folder to save down segmentation masks.
 * `gm`: `str` path of trained pytorch germinal multiscale model
 * `sm`: `str` path of trained pytorch sinus multiscale model
